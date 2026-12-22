@@ -605,3 +605,4 @@ def inicializar_banco():
 def init_db_command():
     inicializar_banco()
     print("Banco de dados inicializado com sucesso.")
+inicializar_banco()
