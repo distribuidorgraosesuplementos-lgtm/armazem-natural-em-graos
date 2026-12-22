@@ -486,3 +486,122 @@ def health():
 @app.route("/oauth/callback")
 def callback():
     return "Autenticacao ainda nao configurada.", 503
+
+
+def inicializar_banco():
+    url = os.environ.get("DATABASE_URL")
+
+    if not url:
+        raise RuntimeError("DATABASE_URL nao configurada")
+
+    conn = psycopg2.connect(url, connect_timeout=10)
+
+    try:
+        with conn:
+            with conn.cursor() as cursor:
+
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS produtos (
+                        id BIGSERIAL PRIMARY KEY,
+                        sku VARCHAR(100) UNIQUE NOT NULL,
+                        descricao TEXT NOT NULL,
+                        ncm VARCHAR(8),
+                        codigo_barras VARCHAR(50),
+                        custo NUMERIC(14,2),
+                        preco_venda NUMERIC(14,2),
+                        ativo BOOLEAN DEFAULT TRUE,
+                        criado_em TIMESTAMPTZ DEFAULT NOW()
+                    );
+
+                    CREATE TABLE IF NOT EXISTS anuncios (
+                        id BIGSERIAL PRIMARY KEY,
+                        produto_id BIGINT REFERENCES produtos(id),
+                        codigo_ml VARCHAR(50) UNIQUE NOT NULL,
+                        titulo TEXT,
+                        preco NUMERIC(14,2),
+                        quantidade INTEGER DEFAULT 0,
+                        status VARCHAR(50),
+                        atualizado_em TIMESTAMPTZ DEFAULT NOW()
+                    );
+
+                    CREATE TABLE IF NOT EXISTS vendas (
+                        id BIGSERIAL PRIMARY KEY,
+                        pedido_ml VARCHAR(100) UNIQUE NOT NULL,
+                        data_venda TIMESTAMPTZ,
+                        valor_total NUMERIC(14,2),
+                        taxa_ml NUMERIC(14,2),
+                        frete NUMERIC(14,2),
+                        status VARCHAR(50)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS itens_venda (
+                        id BIGSERIAL PRIMARY KEY,
+                        venda_id BIGINT NOT NULL REFERENCES vendas(id),
+                        produto_id BIGINT REFERENCES produtos(id),
+                        quantidade INTEGER NOT NULL,
+                        valor_unitario NUMERIC(14,2),
+                        custo_unitario NUMERIC(14,2)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS estoque (
+                        id BIGSERIAL PRIMARY KEY,
+                        produto_id BIGINT NOT NULL REFERENCES produtos(id),
+                        quantidade INTEGER DEFAULT 0,
+                        estoque_minimo INTEGER DEFAULT 0,
+                        atualizado_em TIMESTAMPTZ DEFAULT NOW(),
+                        UNIQUE(produto_id)
+                    );
+
+                    CREATE TABLE IF NOT EXISTS estoque_full (
+                        id BIGSERIAL PRIMARY KEY,
+                        produto_id BIGINT NOT NULL REFERENCES produtos(id),
+                        codigo_inventario VARCHAR(100) UNIQUE,
+                        quantidade_disponivel INTEGER DEFAULT 0,
+                        quantidade_reservada INTEGER DEFAULT 0,
+                        quantidade_intransito INTEGER DEFAULT 0,
+                        atualizado_em TIMESTAMPTZ DEFAULT NOW()
+                    );
+
+                    CREATE TABLE IF NOT EXISTS movimentacoes (
+                        id BIGSERIAL PRIMARY KEY,
+                        produto_id BIGINT REFERENCES produtos(id),
+                        tipo VARCHAR(50),
+                        quantidade INTEGER NOT NULL,
+                        origem VARCHAR(100),
+                        observacao TEXT,
+                        criado_em TIMESTAMPTZ DEFAULT NOW()
+                    );
+
+                    CREATE TABLE IF NOT EXISTS financeiro (
+                        id BIGSERIAL PRIMARY KEY,
+                        venda_id BIGINT REFERENCES vendas(id),
+                        tipo VARCHAR(50),
+                        categoria VARCHAR(100),
+                        descricao TEXT,
+                        valor NUMERIC(14,2) NOT NULL,
+                        data_lancamento TIMESTAMPTZ DEFAULT NOW()
+                    );
+
+                    CREATE TABLE IF NOT EXISTS integracoes (
+                        id BIGSERIAL PRIMARY KEY,
+                        plataforma VARCHAR(100) UNIQUE NOT NULL,
+                        status VARCHAR(50),
+                        ultima_sincronizacao TIMESTAMPTZ
+                    );
+
+                    CREATE TABLE IF NOT EXISTS logs (
+                        id BIGSERIAL PRIMARY KEY,
+                        operacao VARCHAR(100),
+                        descricao TEXT,
+                        criado_em TIMESTAMPTZ DEFAULT NOW()
+                    );
+                """)
+
+    finally:
+        conn.close()
+
+
+@app.cli.command("init-db")
+def init_db_command():
+    inicializar_banco()
+    print("Banco de dados inicializado com sucesso.")
