@@ -2,6 +2,7 @@
 import os
 import secrets
 import hmac
+import psycopg2
 from datetime import timedelta
 from flask import (
     Flask, jsonify, request, session,
@@ -59,7 +60,7 @@ def login():
         token = request.form.get("csrf_token", "")
 
         if not hmac.compare_digest(
-            token, session["csrf_token"]
+            token.encode(), session["csrf_token"].encode()
         ):
             return "Solicitacao invalida.", 400
 
@@ -69,6 +70,7 @@ def login():
         usuario_ok = hmac.compare_digest(
             usuario.encode(), ADMIN_USERNAME.encode()
         )
+
         senha_ok = hmac.compare_digest(
             senha.encode(), ADMIN_PASSWORD.encode()
         )
@@ -202,7 +204,7 @@ def logout():
     token = request.form.get("csrf_token", "")
 
     if not hmac.compare_digest(
-        token, session.get("csrf_token", "")
+        token.encode(), session.get("csrf_token", "").encode()
     ):
         return "Solicitacao invalida.", 400
 
@@ -210,8 +212,39 @@ def logout():
     return redirect(url_for("login"))
 
 
+def testar_banco():
+    url = os.environ.get("DATABASE_URL")
+
+    if not url:
+        return False
+
+    conn = None
+
+    try:
+        conn = psycopg2.connect(url, connect_timeout=5)
+
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            return cursor.fetchone() == (1,)
+
+    except psycopg2.Error:
+        return False
+
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@app.route("/api/database/status")
+def database_status():
+    conectado = testar_banco()
+    return jsonify(conectado=conectado), 200 if conectado else 503
+
+
 @app.route("/")
 def home():
+    banco_conectado = testar_banco()
+
     return render_template_string("""
     <!DOCTYPE html>
     <html lang="pt-BR">
@@ -220,14 +253,17 @@ def home():
         <meta name="viewport"
               content="width=device-width, initial-scale=1">
         <title>Armazém Natural | Gestão</title>
+
         <style>
             * { box-sizing: border-box; }
+
             body {
                 margin: 0;
                 font-family: Arial, sans-serif;
                 background: #f4f6f8;
                 color: #24332b;
             }
+
             header {
                 background: #173d2b;
                 color: white;
@@ -238,8 +274,10 @@ def home():
                 flex-wrap: wrap;
                 gap: 15px;
             }
+
             header h1 { margin: 0; }
             header p { color: #d0e5d8; }
+
             .logout {
                 background: #ffffff20;
                 color: white;
@@ -248,16 +286,19 @@ def home():
                 border-radius: 6px;
                 cursor: pointer;
             }
+
             .layout {
                 display: flex;
                 min-height: 85vh;
             }
+
             nav {
                 width: 240px;
                 background: #214b36;
                 padding: 20px;
                 color: white;
             }
+
             nav a {
                 display: block;
                 padding: 15px 10px;
@@ -265,46 +306,60 @@ def home():
                 text-decoration: none;
                 border-bottom: 1px solid #41634e;
             }
+
             nav a:hover {
                 background: #37684b;
             }
+
             main {
                 flex: 1;
                 padding: 30px;
                 min-width: 0;
             }
+
             .cards {
                 display: grid;
                 grid-template-columns:
                     repeat(auto-fit, minmax(200px, 1fr));
                 gap: 20px;
             }
+
             .card {
                 background: white;
                 padding: 24px;
                 border-radius: 10px;
                 border: 1px solid #e0e5e2;
             }
+
             .card h3 {
                 font-size: 15px;
                 color: #627269;
             }
+
             .card strong {
                 font-size: 28px;
                 color: #214b36;
             }
+
             .panel {
                 background: white;
                 margin-top: 25px;
                 padding: 25px;
                 border-radius: 10px;
             }
+
             .status {
                 background: #fff3cd;
                 padding: 15px;
                 border-radius: 6px;
                 color: #795b12;
             }
+
+            .conectado {
+                background: #e1f3e7;
+                color: #214b36;
+            }
+
             @media (max-width: 700px) {
                 .layout { flex-direction: column; }
                 nav { width: 100%; }
@@ -312,15 +367,18 @@ def home():
             }
         </style>
     </head>
+
     <body>
         <header>
             <div>
                 <h1>Armazém Natural em Grãos</h1>
                 <p>Central de Gestão E-commerce</p>
             </div>
+
             <form action="/logout" method="POST">
                 <input type="hidden" name="csrf_token"
                        value="{{ session.csrf_token }}">
+
                 <button class="logout" type="submit">
                     Sair do sistema
                 </button>
@@ -345,37 +403,65 @@ def home():
                 <p>Painel administrativo da empresa</p>
 
                 <div class="cards">
+
                     <div class="card" id="vendas">
                         <h3>Vendas</h3>
                         <strong>--</strong>
                     </div>
+
                     <div class="card" id="financeiro">
                         <h3>Faturamento</h3>
                         <strong>R$ --</strong>
                     </div>
+
                     <div class="card" id="produtos">
                         <h3>Anúncios ativos</h3>
                         <strong>--</strong>
                     </div>
+
                     <div class="card" id="estoque">
                         <h3>Produtos em estoque</h3>
                         <strong>--</strong>
                     </div>
+
                     <div class="card" id="full">
                         <h3>Estoque Full</h3>
                         <strong>--</strong>
                     </div>
+
                     <div class="card">
                         <h3>Lucro líquido</h3>
                         <strong>R$ --</strong>
                     </div>
+
+                </div>
+
+                <div class="panel">
+                    <h2>Banco de dados PostgreSQL</h2>
+
+                    {% if banco_conectado %}
+
+                    <div class="status conectado">
+                        Banco de dados conectado.
+                    </div>
+
+                    {% else %}
+
+                    <div class="status">
+                        Banco de dados indisponível.
+                        Verifique a configuração.
+                    </div>
+
+                    {% endif %}
                 </div>
 
                 <div class="panel" id="integracao">
                     <h2>Integração Mercado Livre</h2>
+
                     <div class="status">
                         Aguardando configuração da autenticação.
                     </div>
+
                     <p>Os indicadores serão disponibilizados
                     após a integração com a API.</p>
                 </div>
@@ -384,11 +470,12 @@ def home():
                     <h2>Relatórios gerenciais</h2>
                     <p>Aguardando sincronização dos dados.</p>
                 </div>
+
             </main>
         </div>
     </body>
     </html>
-    """)
+    """, banco_conectado=banco_conectado)
 
 
 @app.route("/health")
@@ -399,4 +486,3 @@ def health():
 @app.route("/oauth/callback")
 def callback():
     return "Autenticacao ainda nao configurada.", 503
-
