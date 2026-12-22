@@ -1,16 +1,224 @@
 
-from flask import Flask, jsonify
+import os
+import secrets
+import hmac
+from datetime import timedelta
+from flask import (
+    Flask, jsonify, request, session,
+    redirect, url_for, render_template_string
+)
 
 app = Flask(__name__)
 
-@app.route("/")
-def home():
-    return """
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+SECRET_KEY = os.environ.get("SECRET_KEY")
+
+app.secret_key = SECRET_KEY
+
+app.config.update(
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=2)
+)
+
+
+@app.before_request
+def proteger_sistema():
+    if request.endpoint == "health":
+        return
+
+    if not all([ADMIN_USERNAME, ADMIN_PASSWORD, SECRET_KEY]):
+        return "Configuracao de seguranca incompleta.", 503
+
+    if request.endpoint == "login":
+        return
+
+    if not session.get("authenticated"):
+        return redirect(url_for("login"))
+
+
+@app.after_request
+def seguranca_resposta(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    erro = ""
+
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+
+    if request.method == "POST":
+        token = request.form.get("csrf_token", "")
+
+        if not hmac.compare_digest(
+            token, session["csrf_token"]
+        ):
+            return "Solicitacao invalida.", 400
+
+        usuario = request.form.get("usuario", "")
+        senha = request.form.get("senha", "")
+
+        usuario_ok = hmac.compare_digest(
+            usuario.encode(), ADMIN_USERNAME.encode()
+        )
+        senha_ok = hmac.compare_digest(
+            senha.encode(), ADMIN_PASSWORD.encode()
+        )
+
+        if usuario_ok and senha_ok:
+            session.clear()
+            session.permanent = True
+            session["authenticated"] = True
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            return redirect(url_for("home"))
+
+        erro = "Usuário ou senha incorretos."
+
+    return render_template_string("""
     <!DOCTYPE html>
     <html lang="pt-BR">
     <head>
         <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport"
+              content="width=device-width, initial-scale=1">
+        <title>Login | Armazém Natural</title>
+        <style>
+            * { box-sizing: border-box; }
+            body {
+                margin: 0;
+                font-family: Arial, sans-serif;
+                background: #173d2b;
+                min-height: 100vh;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 20px;
+            }
+            .login-box {
+                background: white;
+                padding: 40px;
+                border-radius: 16px;
+                width: 100%;
+                max-width: 420px;
+                box-shadow: 0 10px 40px #0003;
+            }
+            h1 {
+                color: #173d2b;
+                font-size: 25px;
+                text-align: center;
+            }
+            p {
+                color: #627269;
+                text-align: center;
+            }
+            label {
+                display: block;
+                margin-top: 20px;
+                color: #24332b;
+                font-weight: bold;
+            }
+            input {
+                width: 100%;
+                padding: 14px;
+                margin-top: 8px;
+                border: 1px solid #ccd5cf;
+                border-radius: 7px;
+                font-size: 16px;
+            }
+            button {
+                width: 100%;
+                margin-top: 25px;
+                padding: 15px;
+                background: #214b36;
+                color: white;
+                border: none;
+                border-radius: 7px;
+                font-size: 16px;
+                cursor: pointer;
+            }
+            button:hover {
+                background: #37684b;
+            }
+            .erro {
+                color: #a32020;
+                background: #fde8e8;
+                padding: 12px;
+                border-radius: 6px;
+            }
+            footer {
+                text-align: center;
+                color: #829087;
+                margin-top: 25px;
+                font-size: 12px;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="login-box">
+            <h1>Armazém Natural em Grãos</h1>
+            <p>Central de Gestão E-commerce</p>
+            <hr>
+            <p>Acesso administrativo restrito</p>
+
+            {% if erro %}
+                <div class="erro">{{ erro }}</div>
+            {% endif %}
+
+            <form method="POST">
+                <input type="hidden" name="csrf_token"
+                       value="{{ session.csrf_token }}">
+
+                <label>Usuário</label>
+                <input type="text" name="usuario"
+                       autocomplete="username" required>
+
+                <label>Senha</label>
+                <input type="password" name="senha"
+                       autocomplete="current-password" required>
+
+                <button type="submit">Entrar no sistema</button>
+            </form>
+
+            <footer>
+                Armazém Natural em Grãos<br>
+                Sistema de gestão empresarial
+            </footer>
+        </div>
+    </body>
+    </html>
+    """, erro=erro)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    token = request.form.get("csrf_token", "")
+
+    if not hmac.compare_digest(
+        token, session.get("csrf_token", "")
+    ):
+        return "Solicitacao invalida.", 400
+
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/")
+def home():
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport"
+              content="width=device-width, initial-scale=1">
         <title>Armazém Natural | Gestão</title>
         <style>
             * { box-sizing: border-box; }
@@ -24,9 +232,22 @@ def home():
                 background: #173d2b;
                 color: white;
                 padding: 25px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: wrap;
+                gap: 15px;
             }
             header h1 { margin: 0; }
             header p { color: #d0e5d8; }
+            .logout {
+                background: #ffffff20;
+                color: white;
+                padding: 12px 20px;
+                border: 1px solid #ffffff60;
+                border-radius: 6px;
+                cursor: pointer;
+            }
             .layout {
                 display: flex;
                 min-height: 85vh;
@@ -50,10 +271,12 @@ def home():
             main {
                 flex: 1;
                 padding: 30px;
+                min-width: 0;
             }
             .cards {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                grid-template-columns:
+                    repeat(auto-fit, minmax(200px, 1fr));
                 gap: 20px;
             }
             .card {
@@ -91,8 +314,17 @@ def home():
     </head>
     <body>
         <header>
-            <h1>Armazém Natural em Grãos</h1>
-            <p>Central de Gestão E-commerce</p>
+            <div>
+                <h1>Armazém Natural em Grãos</h1>
+                <p>Central de Gestão E-commerce</p>
+            </div>
+            <form action="/logout" method="POST">
+                <input type="hidden" name="csrf_token"
+                       value="{{ session.csrf_token }}">
+                <button class="logout" type="submit">
+                    Sair do sistema
+                </button>
+            </form>
         </header>
 
         <div class="layout">
@@ -156,12 +388,15 @@ def home():
         </div>
     </body>
     </html>
-    """
+    """)
+
 
 @app.route("/health")
 def health():
     return jsonify(status="online")
 
+
 @app.route("/oauth/callback")
 def callback():
     return "Autenticacao ainda nao configurada.", 503
+
